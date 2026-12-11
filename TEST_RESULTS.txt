@@ -1,0 +1,19 @@
+test_01_valid_event_and_verified_tls (__main__.SecurityTests.test_01_valid_event_and_verified_tls) ... ok
+test_02_untrusted_ca_rejected (__main__.SecurityTests.test_02_untrusted_ca_rejected) ... ok
+test_02b_wrong_hostname_rejected (__main__.SecurityTests.test_02b_wrong_hostname_rejected) ... ok
+test_03_wrong_token_and_rejection_logged (__main__.SecurityTests.test_03_wrong_token_and_rejection_logged) ... ok
+test_04_env_token (__main__.SecurityTests.test_04_env_token) ... ok
+test_05_all_event_fields_validated (__main__.SecurityTests.test_05_all_event_fields_validated) ... ok
+test_06_parameterized_sql (__main__.SecurityTests.test_06_parameterized_sql) ... ok
+test_07_generic_error_no_stacktrace (__main__.SecurityTests.test_07_generic_error_no_stacktrace) ... ok
+test_08_filter_and_rest (__main__.SecurityTests.test_08_filter_and_rest) ... ok
+test_09_threshold_alert (__main__.SecurityTests.test_09_threshold_alert) ... ok
+test_10_transaction_rollback (__main__.SecurityTests.test_10_transaction_rollback) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.901s
+
+OK
+
+Additional GUI smoke test: passed on Linux/Xvfb (HTTPS refresh, local check, row display, Arabic and dark mode).
+Python 3.13.5. Windows and optional Scapy capture were not tested.

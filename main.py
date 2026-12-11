@@ -1,332 +1,193 @@
-"""NetScope desktop utility: classic ttk GUI, bilingual labels, fixed technical values."""
+"""Lecture 13: bilingual Tkinter dashboard; background worker + queue + after."""
 import csv
-import json
 import queue
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
-import network as net
-import storage
+import agent
+from security import EVENT_TYPES, token_from_env, validate_ip
 
-PREFS = Path.home() / '.netscope' / 'preferences.json'
-AR = {
-    'Overview':'نظرة عامة', 'IP Analyzer':'تحليل IP', 'DNS Lookup':'استعلام DNS',
-    'TCP Laboratory':'مختبر TCP', 'Activity History':'سجل النشاط', 'Help':'المساعدة',
-    'Language':'اللغة', 'Appearance':'المظهر', 'Light':'فاتح', 'Dark':'داكن',
-    'Ready':'جاهز', 'Working…':'جارٍ التنفيذ…', 'Completed':'اكتملت العملية',
-    'Failed':'فشلت العملية', 'Input':'الإدخال', 'Results':'النتائج',
-    'IP address':'عنوان IP', 'Hostname':'اسم المضيف', 'Analyze':'تحليل',
-    'IP Geolocation':'موقع الشبكة التقريبي', 'Online IP info':'معلومات IP عبر الإنترنت', 'My device':'جهازي',
-    'Resolve':'استعلام', 'Copy results':'نسخ النتائج', 'Clear':'مسح',
-    'Property':'الخاصية', 'Value':'القيمة', 'Version':'الإصدار',
-    'Classification':'التصنيف', 'Global':'عام', 'Loopback':'حلقة محلية',
-    'Private flag':'مؤشر الخصوصية', 'Addresses':'العناوين',
-    'Link-local':'رابط محلي', 'Multicast':'بث متعدد', 'Reserved':'محجوز',
-    'Public unicast':'عنوان أحادي عام', 'Security assessment':'التقييم الأمني',
-    'ASN':'رقم النظام المستقل',
-    'Resolved local addresses':'العناوين المحلية', 'Country (approx.)':'الدولة (تقريبي)',
-    'Region (approx.)':'المنطقة (تقريبي)', 'Network / ISP':'مزود الشبكة',
-    'Timezone (approx.)':'المنطقة الزمنية (تقريبي)', 'Source':'المصدر',
-    'Note':'ملاحظة', 'Server':'الخادم', 'Address':'العنوان', 'Protocol':'البروتوكول',
-    'Target':'الهدف', 'Sent':'المرسل', 'Received':'المستلم', 'Match':'التطابق',
-    'Elapsed (connect + echo)':'المدة (اتصال وصدى)', 'Port':'المنفذ',
-    'Message':'الرسالة', 'Start server':'تشغيل الخادم', 'Send echo':'إرسال صدى',
-    'Stop server':'إيقاف الخادم', 'First port':'أول منفذ', 'Last port':'آخر منفذ',
-    'Check local ports':'فحص المنافذ المحلية', 'Refresh':'تحديث', 'Export CSV':'تصدير CSV',
-    'Clear history':'مسح السجل', 'Time':'الوقت', 'Action':'العملية',
-    'Status':'الحالة', 'Summary':'الملخص', 'Quick access':'وصول سريع',
-    'Network programming utilities':'أدوات برمجة الشبكات',
-    'Validate an IPv4 or IPv6 address.':'تحقق من صحة عنوان IPv4 أو IPv6.',
-    'Resolve a hostname using the system DNS resolver.':'تحويل اسم المضيف إلى عنوان باستخدام DNS.',
-    'Local TCP only: 127.0.0.1. Start the server, then send a message.':'اتصال محلي فقط: شغّل الخادم ثم أرسل رسالة.',
-    'Local SQLite activity log; IPs and messages are not saved.':'سجل SQLite محلي؛ لا تُحفظ العناوين والرسائل.',
-    'Download the source and run python main.py.':'حمّل الكود وشغّل python main.py.',
-    'Online lookup sends the entered IP to ipapi.co. Continue?':'سيُرسل عنوان IP المدخل إلى ipapi.co. هل تتابع؟',
-    'Delete local activity records?':'حذف سجلات النشاط المحلية؟',
-    'Wait until the current operation finishes.':'انتظر اكتمال العملية الحالية.',
-    'Operation completed':'اكتملت العملية', 'Operation failed':'فشلت العملية',
-    'IP validation':'التحقق من IP', 'Public IP metadata':'معلومات IP العامة',
-    'Local identity':'هوية الجهاز', 'TCP echo':'صدى TCP', 'Local port check':'فحص منفذ محلي',
-    'Copied':'تم النسخ', 'CSV exported':'تم التصدير', 'Error':'خطأ',
-    'Online IP information is approximate.':'معلومات IP عبر الإنترنت تقريبية.',
-    'Local mode':'وضع محلي', 'Run':'تشغيل', 'Maximum 32 local ports.':'حد أقصى 32 منفذاً محلياً.'
-}
-PALETTES = {
-    'light': dict(bg='#e7edf4', panel='#ffffff', ink='#142b43', muted='#53677e',
-                  border='#9eafc1', button='#dce6ef', selected='#d3e8fd', accent='#23649b'),
-    'dark': dict(bg='#202a35', panel='#2a3644', ink='#edf3fa', muted='#b6c5d4',
-                 border='#53667a', button='#3b4e62', selected='#395a79', accent='#9ccaff')
-}
-PAGES = ('Overview','IP Analyzer','DNS Lookup','TCP Laboratory','Activity History','Help')
+AR = {'Overview':'نظرة عامة','Refresh':'تحديث','Run local check':'فحص الاتصال المحلي',
+      'Capture loopback':'التقاط محلي','Import own PCAP':'استيراد ملف محلي','Export CSV':'تصدير CSV','Source IP':'عنوان المصدر',
+      'Event type':'نوع الحدث','Search':'بحث','Time (UTC)':'الوقت','Details':'التفاصيل',
+      'Ready':'جاهز','Working':'جارٍ العمل','Failed':'فشل','Completed':'اكتمل',
+      'Local collector':'المجمّع المحلي','Security events':'الأحداث الأمنية',
+      'Authentication alerts':'تنبيهات المصادقة','Recent events':'الأحداث الأخيرة',
+      'All':'الكل','TLS connection verified':'تم التحقق من الاتصال المشفر',
+      'Unknown / not checked':'غير مفحوص','Rejected or unavailable':'مرفوض أو غير متاح',
+      'Light':'فاتح','Dark':'داكن','Top talkers':'أكثر المصادر نشاطاً','Language':'اللغة',
+      'Start monitoring':'بدء المراقبة','Stop monitoring':'إيقاف المراقبة','Appearance':'المظهر','Local only · 127.0.0.1':'محلي فقط · 127.0.0.1'}
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, port=8443, ca='certs/ca.pem', database='security_log.db'):
         super().__init__()
-        self.title('NetScope — Network Utilities')
-        self.geometry('1000x680')
-        self.minsize(840, 570)
-        self.lang = tk.StringVar(value='English')
-        self.theme = tk.StringVar(value='Light')
-        try:
-            p = json.loads(PREFS.read_text(encoding='utf-8'))
-            if p.get('lang') in ('English','العربية'): self.lang.set(p['lang'])
-            if p.get('theme') in ('Light','Dark'): self.theme.set(p['theme'])
-        except (OSError, ValueError):
-            pass
-        self.fields = {k:tk.StringVar(value=v) for k,v in
-                       {'ip':'8.8.8.8','host':'localhost','port':'9999','message':'Hello Network!',
-                        'first':'9998','last':'10000'}.items()}
-        self.page = 'Overview'
-        self.outputs = {}
-        self.jobs = queue.Queue()
-        self.server = net.EchoServer()
-        self.busy = False
-        self.status_key = 'Ready'
-        self.status = tk.StringVar()
-        storage.init_db()
-        self.style = ttk.Style(self)
-        self.style.theme_use('clam')
-        self.build()
-        self.after(80, self.poll)
-        self.protocol('WM_DELETE_WINDOW',self.close_app)
+        self.port, self.ca, self.database = port, Path(ca), database
+        self.title('NetScope Secure | NEPR305')
+        self.geometry('1060x690'); self.minsize(850,570)
+        self.lang = tk.StringVar(value='English'); self.theme = tk.StringVar(value='Light')
+        self.ip = tk.StringVar(); self.kind = tk.StringVar(value='All')
+        self.status = tk.StringVar(value='Ready'); self.tls = 'Unknown / not checked'
+        self.jobs = queue.Queue(maxsize=1); self.busy = False; self.monitoring = False; self.rows = []; self.all_rows = []
+        self.style = ttk.Style(self); self.style.theme_use('clam')
+        self.build(); self.after(100,self.poll); self.after(5000,self.auto_refresh)
+        self.refresh()
 
-    def tr(self, value):
-        return AR.get(value, value) if self.lang.get() == 'العربية' else value
-
-    def save_preferences(self):
-        try:
-            PREFS.parent.mkdir(parents=True, exist_ok=True)
-            PREFS.write_text(json.dumps({'lang':self.lang.get(),'theme':self.theme.get()},ensure_ascii=False),encoding='utf-8')
-        except OSError:
-            pass
-
-    def appearance(self, *_):
-        self.save_preferences()
-        self.build()
-
-    def style_ui(self):
-        c=PALETTES[self.theme.get().lower()]
-        self.configure(bg=c['bg'])
-        s=self.style
-        s.configure('.',font=('Segoe UI',10),background=c['bg'],foreground=c['ink'],
-                    bordercolor=c['border'],lightcolor=c['border'],darkcolor=c['border'])
-        s.configure('TFrame',background=c['bg'])
-        s.configure('TLabel',background=c['bg'],foreground=c['ink'])
-        s.configure('Heading.TLabel',font=('Segoe UI',19),foreground=c['accent'])
-        s.configure('Muted.TLabel',foreground=c['muted'])
-        s.configure('TButton',padding=(10,6),background=c['button'],relief='raised')
-        s.map('TButton',background=[('active',c['selected']),('disabled',c['bg'])])
-        s.configure('Selected.TButton',background=c['selected'])
-        s.configure('TEntry',fieldbackground=c['panel'],foreground=c['ink'],padding=5)
-        s.configure('TCombobox',fieldbackground=c['panel'],foreground=c['ink'],padding=3)
-        s.map('TCombobox',fieldbackground=[('readonly',c['panel'])],foreground=[('readonly',c['ink'])])
-        s.configure('Treeview',background=c['panel'],fieldbackground=c['panel'],foreground=c['ink'],rowheight=28)
-        s.configure('Treeview.Heading',background=c['button'],foreground=c['ink'],relief='raised')
-        s.map('Treeview',background=[('selected',c['selected'])],foreground=[('selected',c['ink'])])
-        s.configure('TLabelframe',background=c['bg'])
-        s.configure('TLabelframe.Label',background=c['bg'],foreground=c['accent'])
+    def tr(self, text):
+        return AR.get(text,text) if self.lang.get()=='العربية' else text
 
     def build(self):
         for w in self.winfo_children(): w.destroy()
-        self.style_ui()
-        self.action_buttons=[]
-        outer=ttk.Frame(self,padding=8);outer.pack(fill='both',expand=True)
-        bar=ttk.Frame(outer);bar.pack(fill='x')
-        ttk.Label(bar,text='NetScope',font=('Segoe UI',16,'bold')).pack(side='left',padx=6)
-        for label,var,vals in [('Appearance',self.theme,('Light','Dark')),('Language',self.lang,('English','العربية'))]:
-            cb=ttk.Combobox(bar,textvariable=var,values=vals,state='readonly',width=10)
-            cb.pack(side='right',padx=5,pady=5)
-            cb.bind('<<ComboboxSelected>>',self.appearance)
-            ttk.Label(bar,text=self.tr(label)).pack(side='right')
-        ttk.Separator(outer).pack(fill='x',pady=6)
-        workspace=ttk.Frame(outer);workspace.pack(fill='both',expand=True)
-        nav=ttk.Frame(workspace,width=180,padding=(0,4,8,0));nav.pack(side='left',fill='y');nav.pack_propagate(False)
-        for p in PAGES:
-            ttk.Button(nav,text=self.tr(p),style='Selected.TButton' if p==self.page else 'TButton',
-                       command=lambda p=p:self.navigate(p)).pack(fill='x',pady=3)
-        ttk.Separator(workspace,orient='vertical').pack(side='left',fill='y')
-        self.body=ttk.Frame(workspace,padding=14);self.body.pack(side='left',fill='both',expand=True)
-        ttk.Label(self.body,text=self.tr(self.page),style='Heading.TLabel').pack(anchor=self.anchor())
-        self.build_page()
-        ttk.Separator(outer).pack(fill='x',pady=5)
-        self.status.set(self.tr(self.status_key))
-        ttk.Label(outer,textvariable=self.status).pack(side='left',padx=6)
-        ttk.Label(outer,text='NetScope 2.0 | 127.0.0.1',style='Muted.TLabel').pack(side='right')
-        self.update_buttons()
+        dark = self.theme.get()=='Dark'
+        bg, panel, ink, accent = ('#202a35','#293747','#edf3fa','#9ccaff') if dark else ('#e7edf4','#ffffff','#142b43','#23649b')
+        self.configure(bg=bg)
+        self.style.configure('.',font=('Segoe UI',10),background=bg,foreground=ink)
+        self.style.configure('TButton',padding=7)
+        self.style.configure('TEntry',fieldbackground=panel,foreground=ink)
+        self.style.configure('TCombobox',fieldbackground=panel,foreground=ink)
+        self.style.map('TCombobox',fieldbackground=[('readonly',panel)],foreground=[('readonly',ink)])
+        self.style.configure('Treeview',background=panel,fieldbackground=panel,foreground=ink,rowheight=29)
+        self.style.configure('Treeview.Heading',background=bg,foreground=ink)
+        self.style.map('Treeview',background=[('selected',accent)],foreground=[('selected','#ffffff' if not dark else '#142b43')])
+        self.style.configure('Title.TLabel',font=('Segoe UI',21,'bold'),foreground=accent)
+        root=ttk.Frame(self,padding=16); root.pack(fill='both',expand=True)
+        bar=ttk.Frame(root); bar.pack(fill='x')
+        ttk.Label(bar,text='NetScope Secure',style='Title.TLabel').pack(side='left')
+        for key,var,values in [('Appearance',self.theme,('Light','Dark')),('Language',self.lang,('English','العربية'))]:
+            cb=ttk.Combobox(bar,textvariable=var,values=values,state='readonly',width=9)
+            cb.pack(side='right',padx=5); ttk.Label(bar,text=self.tr(key)).pack(side='right')
+            cb.bind('<<ComboboxSelected>>',lambda _: self.build())
+        ttk.Label(root,text='NEPR305  |  Secure Network Monitoring  |  '+self.tr('Local only · 127.0.0.1')).pack(anchor='w',pady=(3,12))
+        cards=ttk.Frame(root); cards.pack(fill='x',pady=(0,12))
+        self.stats=[]
+        for name in ('Local collector','Security events','Authentication alerts'):
+            f=ttk.LabelFrame(cards,text=self.tr(name),padding=10); f.pack(side='left',fill='both',expand=True,padx=(0,6))
+            l=ttk.Label(f,text='—',font=('Segoe UI',12,'bold')); l.pack(anchor='w'); self.stats.append(l)
+        row=ttk.Frame(root); row.pack(fill='x',pady=4)
+        self.buttons=[]
+        for name,fn in [('Run local check',self.check),('Stop monitoring' if self.monitoring else 'Start monitoring',self.toggle_monitor),('Refresh',self.refresh),('Export CSV',self.export)]:
+            b=ttk.Button(row,text=self.tr(name),command=fn); b.pack(side='left',padx=(0,6)); self.buttons.append(b)
+        extra=ttk.Frame(root); extra.pack(fill='x',pady=2)
+        for name,fn in [('Capture loopback',self.capture),('Import own PCAP',self.import_capture)]:
+            b=ttk.Button(extra,text=self.tr(name),command=fn); b.pack(side='left',padx=(0,6)); self.buttons.append(b)
+        filters=ttk.Frame(root); filters.pack(fill='x',pady=8)
+        ttk.Label(filters,text=self.tr('Source IP')).pack(side='left'); ttk.Entry(filters,textvariable=self.ip,width=18).pack(side='left',padx=6)
+        ttk.Label(filters,text=self.tr('Event type')).pack(side='left'); ttk.Combobox(filters,textvariable=self.kind,values=('All',)+EVENT_TYPES,state='readonly',width=16).pack(side='left',padx=6)
+        search=ttk.Button(filters,text=self.tr('Search'),command=self.refresh); search.pack(side='left'); self.buttons.append(search)
+        frame=ttk.LabelFrame(root,text=self.tr('Recent events')+' (max 500)',padding=7); frame.pack(fill='both',expand=True)
+        self.tree=ttk.Treeview(frame,columns=('id','time','ip','type','details'),show='headings')
+        for col,label,width in zip(('id','time','ip','type','details'),('ID','Time (UTC)','Source IP','Event type','Details'),(45,180,125,125,360)):
+            self.tree.heading(col,text=self.tr(label)); self.tree.column(col,width=width,minwidth=40)
+        y=ttk.Scrollbar(frame,orient='vertical',command=self.tree.yview); x=ttk.Scrollbar(frame,orient='horizontal',command=self.tree.xview)
+        self.tree.configure(yscrollcommand=y.set,xscrollcommand=x.set); x.pack(side='bottom',fill='x'); y.pack(side='right',fill='y'); self.tree.pack(fill='both',expand=True)
+        self.summary=ttk.Label(root,text=''); self.summary.pack(anchor='w',pady=5)
+        ttk.Label(root,textvariable=self.status).pack(anchor='w')
+        self.render(); self.set_buttons()
 
-    def anchor(self):
-        return 'e' if self.lang.get()=='العربية' else 'w'
+    def set_buttons(self):
+        for b in self.buttons: b.state(['disabled'] if self.busy else ['!disabled'])
 
-    def navigate(self,page):
-        self.page=page
-        self.build()
-
-    def hint(self,text,parent=None):
-        ttk.Label(parent or self.body,text=self.tr(text),style='Muted.TLabel',wraplength=580,
-                  justify='right' if self.lang.get()=='العربية' else 'left').pack(anchor=self.anchor(),pady=5)
-
-    def group(self,name):
-        f=ttk.LabelFrame(self.body,text=self.tr(name),padding=10)
-        f.pack(fill='x',pady=8)
-        return f
-
-    def field(self,parent,label,key,width=24):
-        f=ttk.Frame(parent);f.pack(side='left',padx=(0,10),pady=4,fill='x',expand=True)
-        ttk.Label(f,text=self.tr(label)).pack(anchor=self.anchor())
-        e=ttk.Entry(f,textvariable=self.fields[key],width=width,justify='left')
-        e.pack(fill='x',pady=(3,0))
-        return e
-
-    def button(self,parent,label,fn,job=False):
-        b=ttk.Button(parent,text=self.tr(label),command=fn);b.pack(side='left',padx=(0,6),pady=4)
-        if job:self.action_buttons.append(b)
-        return b
-
-    def actions(self,parent):
-        f=ttk.Frame(parent);f.pack(fill='x',pady=3);return f
-
-    def build_page(self):
-        p=self.page
-        if p=='Overview':
-            self.hint('Network programming utilities')
-            g=self.group('Quick access')
-            for target in PAGES[1:]:
-                ttk.Button(g,text=self.tr(target),command=lambda p=target:self.navigate(p)).pack(fill='x',pady=4)
-        elif p=='IP Analyzer':
-            self.hint('Validate an IPv4 or IPv6 address.')
-            g=self.group('Input')
-            row=self.actions(g);entry=self.field(row,'IP address','ip')
-            row=self.actions(g)
-            run=lambda:self.run(p,'IP validation',net.inspect_ip,self.fields['ip'].get())
-            self.button(row,'Analyze',run,True)
-            self.button(row,'IP Geolocation',self.online,True)
-            self.button(row,'My device',lambda:self.run(p,'Local identity',net.local_identity),True)
-            entry.bind('<Return>',lambda _:run())
-            self.hint('Online IP information is approximate.')
-            self.result_table()
-        elif p=='DNS Lookup':
-            self.hint('Resolve a hostname using the system DNS resolver.')
-            g=self.group('Input');row=self.actions(g);entry=self.field(row,'Hostname','host')
-            run=lambda:self.run(p,'DNS Lookup',net.resolve_dns,self.fields['host'].get())
-            self.button(self.actions(g),'Resolve',run,True);entry.bind('<Return>',lambda _:run())
-            self.result_table()
-        elif p=='TCP Laboratory':
-            self.hint('Local TCP only: 127.0.0.1. Start the server, then send a message.')
-            g=self.group('Server');row=self.actions(g)
-            self.field(row,'Port','port',8);self.field(row,'Message','message')
-            row=self.actions(g)
-            self.button(row,'Start server',lambda:self.run(p,'Start server',self.server.start,self.fields['port'].get()),True)
-            self.button(row,'Send echo',lambda:self.run(p,'TCP echo',net.echo_test,self.fields['port'].get(),self.fields['message'].get()),True)
-            self.button(row,'Stop server',lambda:self.run(p,'Stop server',self.server.stop),True)
-            g=self.group('Maximum 32 local ports.');row=self.actions(g)
-            self.field(row,'First port','first',8);self.field(row,'Last port','last',8)
-            self.button(self.actions(g),'Check local ports',lambda:self.run(p,'Local port check',net.check_local_ports,self.fields['first'].get(),self.fields['last'].get()),True)
-            self.result_table()
-        elif p=='Activity History':
-            self.hint('Local SQLite activity log; IPs and messages are not saved.')
-            row=self.actions(self.body)
-            self.button(row,'Refresh',self.refresh_history)
-            self.button(row,'Export CSV',self.export)
-            self.button(row,'Clear history',self.clear_history)
-            self.table=self.tree(self.body,('Time','Action','Status','Summary'),(150,150,70,180))
-            self.refresh_history()
-        else:
-            self.hint('Download the source and run python main.py.')
-            self.hint('Validate an IPv4 or IPv6 address.')
-            self.hint('Resolve a hostname using the system DNS resolver.')
-            self.hint('Local TCP only: 127.0.0.1. Start the server, then send a message.')
-            self.hint('Local SQLite activity log; IPs and messages are not saved.')
-
-    def tree(self,parent,cols,widths):
-        f=ttk.Frame(parent);f.pack(fill='both',expand=True,pady=5)
-        t=ttk.Treeview(f,columns=cols,show='headings',height=5)
-        for col,width in zip(cols,widths):
-            t.heading(col,text=self.tr(col));t.column(col,width=width,minwidth=50,anchor='w')
-        y=ttk.Scrollbar(f,orient='vertical',command=t.yview)
-        x=ttk.Scrollbar(f,orient='horizontal',command=t.xview)
-        t.configure(yscrollcommand=y.set,xscrollcommand=x.set)
-        x.pack(side='bottom',fill='x');y.pack(side='right',fill='y');t.pack(fill='both',expand=True)
-        return t
-
-    def result_table(self):
-        row=self.actions(self.body)
-        self.button(row,'Copy results',self.copy)
-        self.button(row,'Clear',self.clear_output)
-        self.table=self.tree(self.body,('Property','Value'),(175,400))
-        self.refresh_results()
-
-    def refresh_results(self):
-        self.table.delete(*self.table.get_children())
-        for k,v in self.outputs.get(self.page,{}).items():
-            parts=str(v).splitlines() or ['']
-            for i,line in enumerate(parts):
-                self.table.insert('','end',values=(self.tr(k) if i==0 else '',line))
-
-    def set_status(self,k):
-        self.status_key=k;self.status.set(self.tr(k))
-
-    def clear_output(self):
-        self.outputs.pop(self.page,None);self.refresh_results()
-
-    def copy(self):
-        result=self.outputs.get(self.page,{})
-        self.clipboard_clear()
-        self.clipboard_append('\n'.join(f'{k}: {v}' for k,v in result.items()))
-        self.set_status('Copied')
-
-    def online(self):
-        if not self.busy and messagebox.askyesno('NetScope',self.tr('Online lookup sends the entered IP to ipapi.co. Continue?')):
-            self.run(self.page,'Public IP metadata',net.public_metadata,self.fields['ip'].get())
-
-    def update_buttons(self):
-        for b in self.action_buttons:
-            b.state(['disabled'] if self.busy else ['!disabled'])
-
-    def run(self,page,action,fn,*args):
-        if self.busy:return
-        self.busy=True;self.set_status('Working…');self.update_buttons()
+    def start(self, fn):
+        if self.busy: return
+        self.busy=True; self.status.set(self.tr('Working')); self.set_buttons()
         def worker():
-            try:self.jobs.put((page,action,fn(*args),False))
-            except Exception as e:self.jobs.put((page,action,{'Error':f'{type(e).__name__}: {e}'},True))
+            try: self.jobs.put((True,fn()))
+            except Exception: self.jobs.put((False,None))
         threading.Thread(target=worker,daemon=True).start()
 
+    def fetch(self, ip, kind):
+        token=token_from_env()
+        _, result=agent.request(self.port,self.ca,token,'/api/events')
+        from urllib.parse import urlencode
+        q=urlencode({'source_ip':ip,'event_type':kind})
+        _, filtered=agent.request(self.port,self.ca,token,'/api/events?'+q)
+        return result['events'],filtered['events']
+
+    def filter_values(self):
+        value=self.ip.get().strip()
+        return validate_ip(value) if value else '', '' if self.kind.get()=='All' else self.kind.get()
+
+    def refresh(self):
+        if self.busy: return
+        try: ip,kind=self.filter_values()
+        except ValueError:
+            # Send invalid filter to collector so it can reject and log it, rather than silently accepting it.
+            ip,kind=self.ip.get().strip(),'' if self.kind.get()=='All' else self.kind.get()
+        self.start(lambda:self.fetch(ip,kind))
+
+    def check(self):
+        try: ip,kind=self.filter_values()
+        except ValueError: return self.refresh()
+        def job():
+            agent.check_connection(self.port,self.ca,token_from_env())
+            return self.fetch(ip,kind)
+        self.start(job)
+
+    def capture(self):
+        try: ip,kind=self.filter_values()
+        except ValueError:return self.refresh()
+        def job():
+            agent.capture_loopback(self.port,self.ca,token_from_env())
+            return self.fetch(ip,kind)
+        self.start(job)
+
+    def import_capture(self):
+        path=filedialog.askopenfilename(filetypes=[('PCAP files','*.pcap *.pcapng')])
+        if not path: return
+        if not messagebox.askyesno('NetScope','Import only a capture from your own loopback lab. Payloads are not stored. Continue?'):return
+        try: ip,kind=self.filter_values()
+        except ValueError:return self.refresh()
+        def job():
+            agent.read_local_capture(path,self.port,self.ca,token_from_env())
+            return self.fetch(ip,kind)
+        self.start(job)
+
     def poll(self):
-        try:page,action,result,failed=self.jobs.get_nowait()
-        except queue.Empty:pass
+        try: ok,data=self.jobs.get_nowait()
+        except queue.Empty: pass
         else:
-            self.outputs[page]=result
-            self.busy=False;self.update_buttons()
-            self.set_status('Failed' if failed else 'Completed')
-            try:storage.save_event(action,'ERROR' if failed else 'OK','Operation failed' if failed else 'Operation completed')
-            except OSError:pass
-            if self.page==page:self.refresh_results()
-            elif self.page=='Activity History':self.refresh_history()
-        self.after(80,self.poll)
+            self.busy=False
+            if ok:
+                self.all_rows,self.rows=data; self.tls='TLS connection verified'; self.status.set(self.tr('Completed'))
+            else:
+                self.tls='Rejected or unavailable'; self.status.set(self.tr('Failed'))
+            self.render(); self.set_buttons()
+        self.after(100,self.poll)
 
-    def refresh_history(self):
-        self.table.delete(*self.table.get_children())
-        for t,a,s,d in storage.read_events():self.table.insert('','end',values=(t,self.tr(a),s,self.tr(d)))
+    def render(self):
+        self.stats[0].configure(text=self.tr(self.tls)); self.stats[1].configure(text=str(len(self.all_rows)))
+        self.stats[2].configure(text=str(sum(row[3]=='AUTH_ALERT' for row in self.all_rows)))
+        self.tree.delete(*self.tree.get_children())
+        for row in self.rows:self.tree.insert('','end',values=row)
+        from collections import Counter
+        counts=Counter(row[2] for row in self.all_rows)
+        self.summary.configure(text=self.tr('Top talkers')+' (recent): '+', '.join(f'{ip}: {n}' for ip,n in counts.most_common(5)))
 
-    def clear_history(self):
-        if messagebox.askyesno('NetScope',self.tr('Delete local activity records?')):
-            storage.clear_events();self.refresh_history()
+    def toggle_monitor(self):
+        self.monitoring=not self.monitoring
+        self.build()
+        if self.monitoring:self.check()
+
+    def auto_refresh(self):
+        if not self.busy:
+            if self.monitoring:self.check()
+            else:self.refresh()
+        self.after(5000,self.auto_refresh)
 
     def export(self):
         path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')])
-        if path:
-            try:
-                with open(path,'w',encoding='utf-8-sig',newline='') as f:
-                    w=csv.writer(f);w.writerow(['Time','Action','Status','Summary']);w.writerows(storage.read_events())
-                self.set_status('CSV exported')
-            except OSError as e:messagebox.showerror('NetScope',str(e))
-
-    def close_app(self):
-        if self.busy:
-            messagebox.showinfo('NetScope',self.tr('Wait until the current operation finishes.'));return
-        self.server.stop();self.destroy()
+        if not path:return
+        try:
+            with open(path,'w',encoding='utf-8-sig',newline='') as f:
+                writer=csv.writer(f); writer.writerow(['id','timestamp','source_ip','event_type','details'])
+                # Prevent spreadsheet formula interpretation of untrusted cells.
+                for row in self.rows:writer.writerow([("'"+v if isinstance(v,str) and v.startswith(('=','+','-','@')) else v) for v in row])
+            self.status.set(self.tr('Completed'))
+        except OSError:self.status.set(self.tr('Failed'))
 
 
 if __name__=='__main__':
-    App().mainloop()
+    import argparse
+    p=argparse.ArgumentParser(); p.add_argument('--port',type=int,default=8443); p.add_argument('--ca',default='certs/ca.pem')
+    a=p.parse_args(); App(a.port,a.ca).mainloop()
